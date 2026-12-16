@@ -6,14 +6,16 @@ namespace MetadataImageOptimizer.Settings
 {
     public class QualitySettings : ObservableObject
     {
-        private int jpgQuality;
-        private int pngPreset;
-        private int webpQuality;
-        private int webpMethod;
-        private double jxlDistance;
-        private int jxlEffort;
+        private int jpgQuality = 90;
+        private int pngPreset = 4;
+        private int webpQuality = 90;
+        private int webpMethod = 6;
+        private int avifQuality = 60;
+        private int avifSpeed = 6;
+        private double jxlDistance = 1.0;
+        private int jxlEffort = 9;
         private bool jxlExpertOptions;
-        private int jxlBrotliEffort;
+        private int jxlBrotliEffort = 11;
         private bool stripMetadata;
         private bool useZopfli;
 
@@ -41,6 +43,23 @@ namespace MetadataImageOptimizer.Settings
                 , { 4, "4" }
                 , { 5, "5" }
                 , { 6, "6 (Slowest, smallest)" }
+            };
+
+        [DontSerialize]
+        public Dictionary<int, string> AvailableAvifSpeeds { get; }
+            = new Dictionary<int, string>
+            {
+                { 0, "0 (Slowest, smallest)" }
+                , { 1, "1" }
+                , { 2, "2" }
+                , { 3, "3" }
+                , { 4, "4" }
+                , { 5, "5" }
+                , { 6, "6 (Default)" }
+                , { 7, "7" }
+                , { 8, "8" }
+                , { 9, "9" }
+                , { 10, "10 (Fastest)" }
             };
 
         public int JpgQuality
@@ -71,6 +90,24 @@ namespace MetadataImageOptimizer.Settings
         {
             get => webpMethod;
             set => SetValue(ref webpMethod, Math.Min(6, Math.Max(0, value)));
+        }
+
+        /// <summary>
+        /// AVIF compression quality (0-100). 100 encodes losslessly. Defaults to 60.
+        /// </summary>
+        public int AvifQuality
+        {
+            get => avifQuality;
+            set => SetValue(ref avifQuality, Math.Min(100, Math.Max(0, value)));
+        }
+
+        /// <summary>
+        /// AVIF encoder speed (0-10). Lower values take longer and produce smaller files. Defaults to 6.
+        /// </summary>
+        public int AvifSpeed
+        {
+            get => avifSpeed;
+            set => SetValue(ref avifSpeed, Math.Min(10, Math.Max(0, value)));
         }
 
         /// <summary>

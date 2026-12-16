@@ -20,6 +20,7 @@ namespace MetadataImageOptimizer
             , Png
             , WebP
             , JpegXl
+            , Avif
         }
 
         /// <summary>
@@ -152,6 +153,8 @@ namespace MetadataImageOptimizer
                     return sourceFormat == ImageFormat.WebP;
                 case TargetFormat.JpegXl:
                     return sourceFormat == ImageFormat.JpegXl;
+                case TargetFormat.Avif:
+                    return sourceFormat == ImageFormat.Avif;
                 default:
                     return false;
             }
@@ -172,6 +175,8 @@ namespace MetadataImageOptimizer
                     return ImageFormatDetector.IsLossyWebP(sourcePath);
                 case TargetFormat.JpegXl:
                     return quality != null && quality.JxlDistance > 0d;
+                case TargetFormat.Avif:
+                    return quality != null && quality.AvifQuality < 100;
                 default:
                     return false;
             }
@@ -190,6 +195,8 @@ namespace MetadataImageOptimizer
                     return TargetFormat.WebP;
                 case "jxl":
                     return TargetFormat.JpegXl;
+                case "avif":
+                    return TargetFormat.Avif;
                 case "original":
                 case "":
                     return FromSourceFormat(sourceFormat);
@@ -210,6 +217,8 @@ namespace MetadataImageOptimizer
                     return TargetFormat.WebP;
                 case ImageFormat.JpegXl:
                     return TargetFormat.JpegXl;
+                case ImageFormat.Avif:
+                    return TargetFormat.Avif;
                 case ImageFormat.Bmp:
                 case ImageFormat.Gif:
                 case ImageFormat.Tiff:
@@ -229,6 +238,8 @@ namespace MetadataImageOptimizer
                     return "webp";
                 case TargetFormat.JpegXl:
                     return "jxl";
+                case TargetFormat.Avif:
+                    return "avif";
                 default:
                     return "png";
             }
@@ -244,6 +255,8 @@ namespace MetadataImageOptimizer
                     return "webp";
                 case TargetFormat.JpegXl:
                     return "jxl";
+                case TargetFormat.Avif:
+                    return "avif";
                 default:
                     return "png";
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Media.Imaging;
 
@@ -11,6 +12,7 @@ namespace MetadataImageOptimizer.Helpers
         , Png
         , WebP
         , JpegXl
+        , Avif
         , Bmp
         , Gif
         , Tiff
@@ -30,8 +32,8 @@ namespace MetadataImageOptimizer.Helpers
             {
                 using (var stream = File.OpenRead(path))
                 {
-                    var header = new byte[12];
-                    var read = stream.Read(header, 0, header.Length);
+                    var header = new byte[64];
+                    var read = ReadExact(stream, header, header.Length);
                     return Detect(header, read);
                 }
             }
@@ -110,6 +112,8 @@ namespace MetadataImageOptimizer.Helpers
                             return TryGetWebPDimensions(stream, out width, out height);
                         case ImageFormat.JpegXl:
                             return TryGetJpegXlDimensions(stream, out width, out height);
+                        case ImageFormat.Avif:
+                            return TryGetAvifDimensions(stream, out width, out height);
                         case ImageFormat.Bmp:
                         case ImageFormat.Gif:
                         case ImageFormat.Tiff:
@@ -174,6 +178,11 @@ namespace MetadataImageOptimizer.Helpers
                 return ImageFormat.JpegXl;
             }
 
+            if (IsAvifHeader(header, length))
+            {
+                return ImageFormat.Avif;
+            }
+
             if (length >= 4
                 && ((header[0] == 'I' && header[1] == 'I' && header[2] == 0x2A && header[3] == 0x00)
                     || (header[0] == 'M' && header[1] == 'M' && header[2] == 0x00 && header[3] == 0x2A)))
@@ -189,6 +198,42 @@ namespace MetadataImageOptimizer.Helpers
             return length >= 12
                 && header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F'
                 && header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P';
+        }
+
+        private static bool IsAvifHeader(byte[] header, int length)
+        {
+            if (length < 12 || !MatchFourCc(header, 4, 'f', 't', 'y', 'p'))
+            {
+                return false;
+            }
+
+            var boxSize = ReadUInt32BE(header, 0);
+            if (boxSize < 12)
+            {
+                return false;
+            }
+
+            if (IsAvifBrand(header, 8))
+            {
+                return true;
+            }
+
+            var end = (int)Math.Min(boxSize, (uint)length);
+            for (var i = 16; i + 4 <= end; i += 4)
+            {
+                if (IsAvifBrand(header, i))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsAvifBrand(byte[] header, int offset)
+        {
+            return MatchFourCc(header, offset, 'a', 'v', 'i', 'f')
+                || MatchFourCc(header, offset, 'a', 'v', 'i', 's');
         }
 
         private static bool TryGetPngDimensions(Stream stream, out int width, out int height)
@@ -709,6 +754,289 @@ namespace MetadataImageOptimizer.Helpers
             width = (int)w;
             height = (int)h;
             ApplyOrientation(orientation, ref width, ref height);
+            return true;
+        }
+
+        private static bool TryGetAvifDimensions(Stream stream, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+
+            var fileEnd = stream.Length;
+            while (TryReadIsoBoxHeader(stream, fileEnd, out var boxType, out var payloadEnd))
+            {
+                if (MatchFourCc(boxType, 0, 'm', 'e', 't', 'a'))
+                {
+                    if (stream.Position + 4 > payloadEnd)
+                    {
+                        return false;
+                    }
+
+                    // meta is a FullBox (version + flags).
+                    stream.Seek(4, SeekOrigin.Current);
+                    return TryParseAvifMetaBox(stream, payloadEnd, out width, out height);
+                }
+
+                stream.Position = payloadEnd;
+            }
+
+            return false;
+        }
+
+        private static bool TryParseAvifMetaBox(Stream stream, long metaEnd, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+
+            var hasPrimaryItem = false;
+            uint primaryItemId = 0;
+            var ispeProps = new Dictionary<int, int[]>();
+            var irotProps = new Dictionary<int, int>();
+            var itemProps = new Dictionary<uint, List<int>>();
+
+            while (TryReadIsoBoxHeader(stream, metaEnd, out var boxType, out var payloadEnd))
+            {
+                var payloadLen = payloadEnd - stream.Position;
+
+                if (MatchFourCc(boxType, 0, 'p', 'i', 't', 'm') && payloadLen >= 6)
+                {
+                    var versionFlags = new byte[4];
+                    if (ReadExact(stream, versionFlags, 4) == 4)
+                    {
+                        if (versionFlags[0] == 0)
+                        {
+                            var idBuf = new byte[2];
+                            if (ReadExact(stream, idBuf, 2) == 2)
+                            {
+                                primaryItemId = (uint)((idBuf[0] << 8) | idBuf[1]);
+                                hasPrimaryItem = true;
+                            }
+                        }
+                        else if (payloadLen >= 8)
+                        {
+                            var idBuf = new byte[4];
+                            if (ReadExact(stream, idBuf, 4) == 4)
+                            {
+                                primaryItemId = ReadUInt32BE(idBuf, 0);
+                                hasPrimaryItem = true;
+                            }
+                        }
+                    }
+                }
+                else if (MatchFourCc(boxType, 0, 'i', 'p', 'r', 'p'))
+                {
+                    ParseAvifIprpBox(stream, payloadEnd, ispeProps, irotProps, itemProps);
+                }
+
+                stream.Position = payloadEnd;
+            }
+
+            if (ispeProps.Count == 0)
+            {
+                return false;
+            }
+
+            int[] dims = null;
+            var rotation = 0;
+
+            if (hasPrimaryItem && itemProps.TryGetValue(primaryItemId, out var propIndices))
+            {
+                foreach (var propIndex in propIndices)
+                {
+                    if (dims == null && ispeProps.TryGetValue(propIndex, out var foundDims))
+                    {
+                        dims = foundDims;
+                    }
+
+                    if (irotProps.TryGetValue(propIndex, out var foundRot))
+                    {
+                        rotation = foundRot;
+                    }
+                }
+            }
+
+            if (dims == null)
+            {
+                foreach (var entry in ispeProps.Values)
+                {
+                    if (dims == null || (long)entry[0] * entry[1] > (long)dims[0] * dims[1])
+                    {
+                        dims = entry;
+                    }
+                }
+
+                if (irotProps.Count == 1)
+                {
+                    foreach (var angle in irotProps.Values)
+                    {
+                        rotation = angle;
+                    }
+                }
+            }
+
+            if (dims == null || dims[0] <= 0 || dims[1] <= 0)
+            {
+                return false;
+            }
+
+            width = dims[0];
+            height = dims[1];
+            if (rotation == 1 || rotation == 3)
+            {
+                var tmp = width;
+                width = height;
+                height = tmp;
+            }
+
+            return true;
+        }
+
+        private static void ParseAvifIprpBox(
+            Stream stream
+            , long iprpEnd
+            , Dictionary<int, int[]> ispeProps
+            , Dictionary<int, int> irotProps
+            , Dictionary<uint, List<int>> itemProps)
+        {
+            while (TryReadIsoBoxHeader(stream, iprpEnd, out var boxType, out var payloadEnd))
+            {
+                if (MatchFourCc(boxType, 0, 'i', 'p', 'c', 'o'))
+                {
+                    var propIndex = 0;
+                    while (TryReadIsoBoxHeader(stream, payloadEnd, out var propType, out var propEnd))
+                    {
+                        propIndex++;
+                        var propLen = propEnd - stream.Position;
+
+                        if (MatchFourCc(propType, 0, 'i', 's', 'p', 'e') && propLen >= 12)
+                        {
+                            var ispe = new byte[12];
+                            if (ReadExact(stream, ispe, 12) == 12)
+                            {
+                                var w = ReadUInt32BE(ispe, 4);
+                                var h = ReadUInt32BE(ispe, 8);
+                                if (w > 0 && h > 0 && w <= int.MaxValue && h <= int.MaxValue)
+                                {
+                                    ispeProps[propIndex] = new[] { (int)w, (int)h };
+                                }
+                            }
+                        }
+                        else if (MatchFourCc(propType, 0, 'i', 'r', 'o', 't') && propLen >= 1)
+                        {
+                            var b = stream.ReadByte();
+                            if (b >= 0)
+                            {
+                                irotProps[propIndex] = b & 0x03;
+                            }
+                        }
+
+                        stream.Position = propEnd;
+                    }
+                }
+                else if (MatchFourCc(boxType, 0, 'i', 'p', 'm', 'a') && payloadEnd - stream.Position >= 8)
+                {
+                    var hdr = new byte[8];
+                    if (ReadExact(stream, hdr, 8) == 8)
+                    {
+                        var version = hdr[0];
+                        var largeIndex = (hdr[3] & 1) != 0;
+                        var entryCount = ReadUInt32BE(hdr, 4);
+                        var idBuf = new byte[version < 1 ? 2 : 4];
+                        var assocBuf = new byte[largeIndex ? 2 : 1];
+
+                        for (uint i = 0; i < entryCount && stream.Position < payloadEnd; i++)
+                        {
+                            if (ReadExact(stream, idBuf, idBuf.Length) < idBuf.Length)
+                            {
+                                break;
+                            }
+
+                            var itemId = version < 1
+                                ? (uint)((idBuf[0] << 8) | idBuf[1])
+                                : ReadUInt32BE(idBuf, 0);
+
+                            var assocCount = stream.ReadByte();
+                            if (assocCount < 0)
+                            {
+                                break;
+                            }
+
+                            if (!itemProps.TryGetValue(itemId, out var list))
+                            {
+                                list = new List<int>(assocCount);
+                                itemProps[itemId] = list;
+                            }
+
+                            for (var j = 0; j < assocCount; j++)
+                            {
+                                if (ReadExact(stream, assocBuf, assocBuf.Length) < assocBuf.Length)
+                                {
+                                    break;
+                                }
+
+                                var idx = largeIndex
+                                    ? ((assocBuf[0] & 0x7F) << 8) | assocBuf[1]
+                                    : (assocBuf[0] & 0x7F);
+                                if (idx > 0)
+                                {
+                                    list.Add(idx);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                stream.Position = payloadEnd;
+            }
+        }
+
+        private static bool TryReadIsoBoxHeader(Stream stream, long containerEnd, out byte[] boxType, out long payloadEnd)
+        {
+            boxType = null;
+            payloadEnd = containerEnd;
+
+            var start = stream.Position;
+            if (start + 8 > containerEnd)
+            {
+                return false;
+            }
+
+            var header = new byte[8];
+            if (ReadExact(stream, header, 8) < 8)
+            {
+                return false;
+            }
+
+            ulong boxSize = ReadUInt32BE(header, 0);
+            var headerSize = 8L;
+            if (boxSize == 1)
+            {
+                if (start + 16 > containerEnd)
+                {
+                    return false;
+                }
+
+                var largeBuf = new byte[8];
+                if (ReadExact(stream, largeBuf, 8) < 8)
+                {
+                    return false;
+                }
+
+                boxSize = ((ulong)ReadUInt32BE(largeBuf, 0) << 32) | ReadUInt32BE(largeBuf, 4);
+                headerSize = 16L;
+            }
+            else if (boxSize == 0)
+            {
+                boxSize = (ulong)(containerEnd - start);
+            }
+
+            if (boxSize < (ulong)headerSize || boxSize > (ulong)(containerEnd - start))
+            {
+                return false;
+            }
+
+            boxType = new[] { header[4], header[5], header[6], header[7] };
+            payloadEnd = start + (long)boxSize;
             return true;
         }
 

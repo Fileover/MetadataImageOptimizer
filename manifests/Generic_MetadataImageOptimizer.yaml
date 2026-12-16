@@ -83,3 +83,12 @@ Packages:
     PackageUrl: https://github.com/UrbanCMC/PlayniteExtensions/releases/download/metadataimageoptimizer1.11/MetadataImageOptimizer_1_11.pext
     Changelog:
     - Add scrollbars to settings window when controls don''t fit otherwise.
+  - Version: 1.12
+    RequiredApiVersion: 6.2.0
+    ReleaseDate: 2026-12-15
+    PackageUrl: https://github.com/Fileover/MetadataImageOptimizer/releases/download/metadataimageoptimizer1.12/MetadataImageOptimizer_1_12.pext
+    Changelog:
+    - Bundle ImageOptimizer v0.2.0 (libjxl, libavif + libaom, libwebp, MozJPEG, and OxiPNG) for encoding, conversion, and resizing.
+    - Add AVIF and JPEG XL output formats with codec-specific quality, speed, effort, and lossless settings.
+    - Fix unintended background re-optimization on automatic game updates, respect per-image-type Optimize toggles, and persist optimization cache immediately.
+    - Skip lossy re-encoding when an image already matches the target format and max dimensions, and leave identical outputs untouched.

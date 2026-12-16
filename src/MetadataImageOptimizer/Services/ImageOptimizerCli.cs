@@ -72,7 +72,7 @@ namespace MetadataImageOptimizer.Services
         /// </summary>
         /// <param name="inputPath">Source image. Never modified.</param>
         /// <param name="outputPath">Exact path the optimized image is written to.</param>
-        /// <param name="format">Target format as understood by the tool: jpeg, png, webp or jxl.</param>
+        /// <param name="format">Target format as understood by the tool: jpeg, png, webp, jxl or avif.</param>
         /// <param name="lossless">Forces strict lossless output.</param>
         /// <param name="quality">Quality settings to translate into command line arguments.</param>
         /// <param name="resize">Downscale spec such as "256x256", "256x" or "x256". Null disables resizing.</param>
@@ -235,6 +235,10 @@ namespace MetadataImageOptimizer.Services
             {
                 arguments.Append(" -q ").Append(quality.WebpQuality.ToString(CultureInfo.InvariantCulture));
             }
+            else if (IsAvif(format))
+            {
+                arguments.Append(" -q ").Append(quality.AvifQuality.ToString(CultureInfo.InvariantCulture));
+            }
 
             if (IsPng(format))
             {
@@ -264,6 +268,15 @@ namespace MetadataImageOptimizer.Services
                 AppendJxlArguments(arguments, lossless, quality);
             }
 
+            if (IsAvif(format))
+            {
+                var speedOption = FindOption("--speed");
+                if (speedOption != null)
+                {
+                    arguments.Append(' ').Append(speedOption).Append(' ').Append(quality.AvifSpeed.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+
             if (quality.StripMetadata)
             {
                 arguments.Append(" --strip-metadata");
@@ -290,6 +303,11 @@ namespace MetadataImageOptimizer.Services
         private static bool IsJxl(string format)
         {
             return string.Equals(format, "jxl", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsAvif(string format)
+        {
+            return string.Equals(format, "avif", StringComparison.OrdinalIgnoreCase);
         }
 
         private void AppendJxlArguments(StringBuilder arguments, bool lossless, QualitySettings quality)

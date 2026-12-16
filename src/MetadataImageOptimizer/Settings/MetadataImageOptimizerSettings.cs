@@ -25,6 +25,7 @@ namespace MetadataImageOptimizer.Settings
             { "jpg", "JPG" }
             , { "png", "PNG" }
             , { "webp", "WebP" }
+            , { "avif", "AVIF" }
             , { "jxl", "JPEG XL" }
             , { "original", "Keep original format" }
         };
@@ -85,6 +86,8 @@ namespace MetadataImageOptimizer.Settings
                 , PngPreset = 4
                 , WebpQuality = 90
                 , WebpMethod = 6
+                , AvifQuality = 60
+                , AvifSpeed = 6
                 , JxlDistance = 1.0
                 , JxlEffort = 9
                 , JxlExpertOptions = false
